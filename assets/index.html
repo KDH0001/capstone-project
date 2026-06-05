@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>TMAP Midpoint</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+  <style>
+    html, body, #map_div {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+    }
+
+    #guide_box {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      z-index: 9999;
+      background: rgba(255,255,255,0.95);
+      border: 1px solid #ccc;
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 12px;
+      line-height: 1.5;
+      max-width: 280px;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.15);
+    }
+  </style>
+
+  <script src="https://apis.openapi.sk.com/tmap/jsv2?version=1&appKey=UB77q6QLYq4F9m2dYyeJO4oKhchC8Rc87lK2tW9D"></script>
+
+  <script>
+    let map;
+    let pickMarkers = [];
+    let placeMarkers = [];
+    let midMarker = null;
+
+    function updateGuideBox(text) {
+      const box = document.getElementById("guide_box");
+      if (box) {
+        box.innerHTML = text;
+      }
+    }
+
+    function renderTutorialText() {
+      if (pickMarkers.length === 0) {
+        updateGuideBox(
+          "튜토리얼<br>" +
+          "1. 현위치 버튼을 누르거나 지도에서 한 번 터치해 출발지를 선택하세요.<br>" +
+          "2. 지도에서 한 번 더 터치하면 도착지가 선택됩니다.<br>" +
+          "3. 자동으로 중간지점과 추천 장소가 표시됩니다."
+        );
+        return;
+      }
+
+      if (pickMarkers.length === 1) {
+        updateGuideBox(
+          "튜토리얼<br>" +
+          "출발지가 선택되었습니다.<br>" +
+          "이제 지도에서 한 번 더 터치해 도착지를 선택하세요."
+        );
+        return;
+      }
+
+      updateGuideBox(
+        "튜토리얼<br>" +
+        "출발지와 도착지가 선택되었습니다.<br>" +
+        "중간지점 기준으로 추천 장소를 확인하세요."
+      );
+    }
+
+    function sendMessage(obj) {
+      if (window.Flutter && typeof window.Flutter.postMessage === "function") {
+        window.Flutter.postMessage(JSON.stringify(obj));
+      } else {
+        console.log("Flutter channel not ready", obj);
+      }
+    }
+
+    function clearPickMarkers() {
+      for (const m of pickMarkers) {
+        m.setMap(null);
+      }
+      pickMarkers = [];
+
+      if (midMarker) {
+        midMarker.setMap(null);
+        midMarker = null;
+      }
+    }
+
+    function clearPlaceMarkers() {
+      for (const m of placeMarkers) {
+        m.setMap(null);
+      }
+      placeMarkers = [];
+    }
+
+    function addPickMarker(lat, lng, labelText) {
+      const marker = new Tmapv2.Marker({
+        position: new Tmapv2.LatLng(lat, lng),
+        map: map,
+        label: labelText
+      });
+      pickMarkers.push(marker);
+    }
+
+    function addMidMarker(lat, lng) {
+      if (midMarker) {
+        midMarker.setMap(null);
+      }
+
+      midMarker = new Tmapv2.Marker({
+        position: new Tmapv2.LatLng(lat, lng),
+        map: map,
+        label: "중간"
+      });
+    }
+
+    function addPlaceMarker(lat, lng) {
+      const marker = new Tmapv2.Marker({
+        position: new Tmapv2.LatLng(lat, lng),
+        map: map
+      });
+      placeMarkers.push(marker);
+    }
+
+    function focusPlace(lat, lng) {
+      if (!map) return;
+      map.setCenter(new Tmapv2.LatLng(lat, lng));
+      map.setZoom(16);
+    }
+
+    function setStartPointFromFlutter(lat, lng) {
+      clearPickMarkers();
+      clearPlaceMarkers();
+
+      sendMessage({ type: "reset" });
+
+      addPickMarker(lat, lng, "A");
+      map.setCenter(new Tmapv2.LatLng(lat, lng));
+      map.setZoom(16);
+
+      sendMessage({
+        type: "tap",
+        role: "start",
+        lat: lat,
+        lng: lng
+      });
+
+      renderTutorialText();
+    }
+
+    function finalizeMidpointIfReady() {
+      if (pickMarkers.length !== 2) return;
+
+      const p1 = pickMarkers[0].getPosition();
+      const p2 = pickMarkers[1].getPosition();
+
+      const midLat = (p1.lat() + p2.lat()) / 2;
+      const midLng = (p1.lng() + p2.lng()) / 2;
+
+      addMidMarker(midLat, midLng);
+      map.setCenter(new Tmapv2.LatLng(midLat, midLng));
+
+      sendMessage({
+        type: "midpoint",
+        lat: midLat,
+        lng: midLng
+      });
+
+      renderTutorialText();
+    }
+
+    function handleMapTouch(evt) {
+      const lat = evt.latLng.lat();
+      const lng = evt.latLng.lng();
+
+      if (pickMarkers.length >= 2) {
+        clearPickMarkers();
+        clearPlaceMarkers();
+        sendMessage({ type: "reset" });
+      }
+
+      if (pickMarkers.length === 0) {
+        addPickMarker(lat, lng, "A");
+        sendMessage({
+          type: "tap",
+          role: "start",
+          lat: lat,
+          lng: lng
+        });
+        renderTutorialText();
+        return;
+      }
+
+      if (pickMarkers.length === 1) {
+        addPickMarker(lat, lng, "B");
+        sendMessage({
+          type: "tap",
+          role: "end",
+          lat: lat,
+          lng: lng
+        });
+        finalizeMidpointIfReady();
+      }
+    }
+
+    function init() {
+      map = new Tmapv2.Map("map_div", {
+        center: new Tmapv2.LatLng(37.5665, 126.9780),
+        zoom: 14,
+        width: "100%",
+        height: "100%"
+      });
+
+      map.addListener("touchstart", handleMapTouch);
+
+      renderTutorialText();
+      console.log("TMAP init complete");
+    }
+
+    function waitForTmap() {
+      if (typeof Tmapv2 === "undefined") {
+        setTimeout(waitForTmap, 300);
+        return;
+      }
+      init();
+    }
+
+    window.onload = waitForTmap;
+  </script>
+</head>
+
+<body>
+<div id="map_div"></div>
+<div id="guide_box"></div>
+</body>
+</html>
